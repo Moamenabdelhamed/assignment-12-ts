@@ -62,6 +62,7 @@ const form = element<HTMLFormElement>("task-form");
 const titleInput = element<HTMLInputElement>("task-title");
 const priorityInput = element<HTMLSelectElement>("task-priority");
 const dateInput = element<HTMLInputElement>("task-due-date");
+const dateError = element<HTMLSpanElement>("date-error");
 const descriptionInput = element<HTMLTextAreaElement>("task-description");
 const count = element<HTMLSpanElement>("description-count");
 const error = element<HTMLDivElement>("form-error");
@@ -120,7 +121,26 @@ function actionButton(label: string, iconClass: string, extraClass: string, acti
 function formatDate(date: string): string {
   const parsed = new Date(`${date}T12:00:00`);
   return Number.isNaN(parsed.getTime()) ? date :
-    parsed.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+    parsed.toLocaleDateString("en-US", { month: "short", day: "numeric" });
+}
+
+function localDateString(date: Date = new Date()): string {
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${date.getFullYear()}-${month}-${day}`;
+}
+
+type DueState = "none" | "soon" | "overdue";
+
+function dueState(task: Task): DueState {
+  if (!task.dueDate || task.status === "completed") return "none";
+  const [year, month, day] = task.dueDate.split("-").map(Number);
+  const today = new Date();
+  const dueDay = Date.UTC(year, month - 1, day);
+  const currentDay = Date.UTC(today.getFullYear(), today.getMonth(), today.getDate());
+  const days = Math.round((dueDay - currentDay) / 86400000);
+  if (days <= 0) return "overdue";
+  return days <= 2 ? "soon" : "none";
 }
 
 function relativeTime(timestamp: number): string {
@@ -152,6 +172,8 @@ function moveTask(id: string, status: Status): void {
 function createCard(task: Task): HTMLElement {
   const card = document.createElement("article");
   card.className = task.status === "completed" ? "task-card is-completed" : "task-card";
+  const due = dueState(task);
+  if (due === "overdue") card.classList.add("is-overdue");
   card.draggable = true;
   const top = document.createElement("div");
   top.className = "card-top";
@@ -181,6 +203,13 @@ function createCard(task: Task): HTMLElement {
   priority.className = `priority ${task.priority}`;
   priority.textContent = `${task.priority} priority`;
   meta.append(priority);
+  if (due !== "none") {
+    const badge = document.createElement("span");
+    badge.className = `due-badge ${due}`;
+    if (due === "overdue") badge.append(icon("fa-triangle-exclamation"), " Overdue");
+    else badge.textContent = "Due Soon";
+    meta.append(badge);
+  }
   if (task.status === "completed") {
     const done = document.createElement("span");
     done.className = "done-badge";
@@ -190,6 +219,14 @@ function createCard(task: Task): HTMLElement {
   card.append(meta);
   const timing = document.createElement("div");
   timing.className = "card-timing";
+  if (task.dueDate) {
+    const dueDate = document.createElement("span");
+    dueDate.className = `card-due-date ${due}`;
+    const calendar = icon("fa-calendar");
+    calendar.className = "fa-regular fa-calendar";
+    dueDate.append(calendar, ` ${formatDate(task.dueDate)}`);
+    timing.append(dueDate);
+  }
   const created = document.createElement("span");
   created.title = new Date(task.createdAt ?? Date.now()).toLocaleString();
   created.dataset.createdAt = String(task.createdAt ?? Date.now());
@@ -197,11 +234,6 @@ function createCard(task: Task): HTMLElement {
   clock.className = "fa-regular fa-clock";
   created.append(clock, ` ${relativeTime(task.createdAt ?? Date.now())}`);
   timing.append(created);
-  if (task.dueDate) {
-    const due = document.createElement("span");
-    due.append(icon("fa-calendar"), ` ${formatDate(task.dueDate)}`);
-    timing.append(due);
-  }
   card.append(timing);
   const transitions = document.createElement("div");
   transitions.className = "card-transitions";
@@ -259,6 +291,9 @@ function openForm(status: Status = "todo", id: string | null = null): void {
   editingId = id;
   form.reset();
   error.hidden = true;
+  dateError.hidden = true;
+  dateInput.classList.remove("invalid");
+  dateInput.removeAttribute("aria-invalid");
   const task = tasks.find(item => item.id === id);
   if (task) {
     titleInput.value = task.title;
@@ -287,6 +322,11 @@ element("add-task-btn").addEventListener("click", () => openForm());
 element("close-modal-btn").addEventListener("click", () => modal.close());
 element("cancel-btn").addEventListener("click", () => modal.close());
 descriptionInput.addEventListener("input", updateCount);
+dateInput.addEventListener("input", () => {
+  dateError.hidden = true;
+  dateInput.classList.remove("invalid");
+  dateInput.removeAttribute("aria-invalid");
+});
 form.addEventListener("submit", event => {
   event.preventDefault();
   const title = titleInput.value.trim();
@@ -294,6 +334,13 @@ form.addEventListener("submit", event => {
     error.textContent = "Please enter a task title.";
     error.hidden = false;
     titleInput.focus();
+    return;
+  }
+  if (dateInput.value && dateInput.value < localDateString()) {
+    dateError.hidden = false;
+    dateInput.classList.add("invalid");
+    dateInput.setAttribute("aria-invalid", "true");
+    dateInput.focus();
     return;
   }
   const details = {
@@ -372,7 +419,13 @@ document.querySelectorAll<HTMLElement>(".column").forEach(column => {
 
 updateRestoreButton();
 renderBoard();
+let renderedDay = localDateString();
 window.setInterval(() => {
+  const today = localDateString();
+  if (today !== renderedDay) {
+    renderedDay = today;
+    renderBoard();
+  }
   document.querySelectorAll<HTMLElement>("[data-created-at]").forEach(node => {
     if (node.lastChild) node.lastChild.textContent = ` ${relativeTime(Number(node.dataset.createdAt))}`;
   });

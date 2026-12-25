@@ -97,6 +97,16 @@ h1 .fa-solid { font-size: 24px; width: 24px; }
 .priority.low { color: #16a34a; background: #f0fdf4; }
 .priority.medium { color: #ca8a04; background: #fffbeb; }
 .priority.high { color: #dc2626; background: #fef2f2; }
+.due-badge {
+  display: inline-flex; align-items: center; gap: 4px; border-radius: 20px;
+  padding: 4px 8px; font-size: 10px; line-height: 1.4; font-weight: 700;
+  text-transform: uppercase; letter-spacing: .025em;
+}
+.due-badge.soon { color: #c2410c; background: #ffedd5; }
+.due-badge.overdue { color: #dc2626; background: #fee2e2; }
+.task-card.is-overdue { border-color: #fecaca; }
+.card-due-date.soon { color: #ea580c; font-weight: 600; }
+.card-due-date.overdue { color: #dc2626; font-weight: 600; }
 .task-card.is-completed { box-shadow: 0 1px 3px #0f172a0b; }
 .is-completed h3 { color: #64748b; text-decoration: line-through; }
 .is-completed .card-actions { opacity: .6; }
@@ -160,6 +170,9 @@ form, .delete-content { padding: 20px; }
 .field input:focus, .field textarea:focus, .field select:focus {
   outline: 2px solid #6250ff; outline-offset: 0; border-color: #6250ff;
 }
+.field input.invalid { border-color: #ef4444; outline-color: #ef4444; }
+.date-error { display: block; color: #dc2626; font-size: 12px; margin-top: 4px; }
+.date-error[hidden] { display: none; }
 .field textarea { height: 94px; min-height: 94px; resize: vertical; }
 .character-count { display: block; text-align: right; font-size: 12px; color: #94a3b8; margin-top: 6px; }
 .modal-actions { display: flex; gap: 12px; margin-top: 20px; }
