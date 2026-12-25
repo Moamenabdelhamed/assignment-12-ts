@@ -1,0 +1,360 @@
+"use strict";
+const statuses = ["todo", "in-progress", "completed"];
+const statusLabels = {
+    todo: "To Do",
+    "in-progress": "In Progress",
+    completed: "Completed",
+};
+const storageKey = "route-kanban-tasks-v1";
+const deletedKey = "route-kanban-last-deleted-v1";
+function element(id) {
+    const result = document.getElementById(id);
+    if (!result)
+        throw new Error(`Missing element: ${id}`);
+    return result;
+}
+function isTask(value) {
+    if (!value || typeof value !== "object")
+        return false;
+    const task = value;
+    return typeof task.id === "string" && typeof task.title === "string" &&
+        typeof task.description === "string" && typeof task.dueDate === "string" &&
+        (task.priority === "low" || task.priority === "medium" || task.priority === "high") &&
+        statuses.includes(task.status);
+}
+function loadTasks() {
+    try {
+        const stored = JSON.parse(localStorage.getItem(storageKey) ?? "[]");
+        return Array.isArray(stored) ? stored.filter(isTask) : [];
+    }
+    catch {
+        return [];
+    }
+}
+let tasks = loadTasks();
+let lastDeleted = loadDeletedTask();
+for (const [index, task] of tasks.entries()) {
+    task.number ?? (task.number = index + 1);
+    task.createdAt ?? (task.createdAt = Number(task.id.split("-")[0]) || Date.now());
+}
+let editingId = null;
+let deletingId = null;
+let draggedId = null;
+let notificationTimer;
+const modal = element("task-modal");
+const deleteModal = element("delete-modal");
+const form = element("task-form");
+const titleInput = element("task-title");
+const priorityInput = element("task-priority");
+const dateInput = element("task-due-date");
+const descriptionInput = element("task-description");
+const count = element("description-count");
+const error = element("form-error");
+const notification = element("notification");
+const restoreButton = element("restore-task");
+function loadDeletedTask() {
+    try {
+        const value = JSON.parse(localStorage.getItem(deletedKey) ?? "null");
+        return isTask(value) ? value : null;
+    }
+    catch {
+        return null;
+    }
+}
+function updateRestoreButton() {
+    restoreButton.hidden = lastDeleted === null;
+}
+function notify(message) {
+    notification.textContent = message;
+    notification.hidden = false;
+    window.clearTimeout(notificationTimer);
+    notificationTimer = window.setTimeout(() => { notification.hidden = true; }, 2800);
+}
+function saveTasks(message) {
+    let saved = true;
+    try {
+        localStorage.setItem(storageKey, JSON.stringify(tasks));
+    }
+    catch {
+        saved = false;
+    }
+    renderBoard();
+    notify(saved ? message : "Changes could not be saved to LocalStorage.");
+}
+function icon(className) {
+    const node = document.createElement("i");
+    node.className = `fa-solid ${className}`;
+    node.setAttribute("aria-hidden", "true");
+    return node;
+}
+function actionButton(label, iconClass, extraClass, action) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = `icon-button ${extraClass}`;
+    button.title = label;
+    button.setAttribute("aria-label", label);
+    button.append(icon(iconClass));
+    button.addEventListener("click", action);
+    return button;
+}
+function formatDate(date) {
+    const parsed = new Date(`${date}T12:00:00`);
+    return Number.isNaN(parsed.getTime()) ? date :
+        parsed.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+}
+function relativeTime(timestamp) {
+    const minutes = Math.max(0, Math.floor((Date.now() - timestamp) / 60000));
+    if (minutes < 1)
+        return "Just now";
+    if (minutes < 60)
+        return `${minutes} min ago`;
+    const hours = Math.floor(minutes / 60);
+    if (hours < 24)
+        return `${hours} ${hours === 1 ? "hour" : "hours"} ago`;
+    const days = Math.floor(hours / 24);
+    return `${days} ${days === 1 ? "day" : "days"} ago`;
+}
+function transitionButton(task, status, label, iconClass) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = `transition-button ${status}`;
+    button.append(icon(iconClass), label);
+    button.addEventListener("click", () => moveTask(task.id, status));
+    return button;
+}
+function moveTask(id, status) {
+    const task = tasks.find(item => item.id === id);
+    if (!task || task.status === status)
+        return;
+    task.status = status;
+    saveTasks(`Task moved to ${statusLabels[status]}.`);
+}
+function createCard(task) {
+    const card = document.createElement("article");
+    card.className = task.status === "completed" ? "task-card is-completed" : "task-card";
+    card.draggable = true;
+    const top = document.createElement("div");
+    top.className = "card-top";
+    const identifier = document.createElement("span");
+    identifier.className = `card-number ${task.status}`;
+    identifier.textContent = `#${String(task.number ?? 1).padStart(3, "0")}`;
+    const actions = document.createElement("div");
+    actions.className = "card-actions";
+    actions.append(actionButton("Edit task", "fa-pen", "", () => openForm(task.status, task.id)), actionButton("Delete task", "fa-trash", "delete", () => openDelete(task.id)));
+    top.append(identifier, actions);
+    card.append(top);
+    const heading = document.createElement("h3");
+    heading.textContent = task.title;
+    card.append(heading);
+    if (task.description) {
+        const description = document.createElement("p");
+        description.className = "task-description";
+        description.textContent = task.description;
+        card.append(description);
+    }
+    const meta = document.createElement("div");
+    meta.className = "card-meta";
+    const priority = document.createElement("span");
+    priority.className = `priority ${task.priority}`;
+    priority.textContent = `${task.priority} priority`;
+    meta.append(priority);
+    if (task.status === "completed") {
+        const done = document.createElement("span");
+        done.className = "done-badge";
+        done.append(icon("fa-check"), " Done");
+        meta.append(done);
+    }
+    card.append(meta);
+    const timing = document.createElement("div");
+    timing.className = "card-timing";
+    const created = document.createElement("span");
+    created.title = new Date(task.createdAt ?? Date.now()).toLocaleString();
+    created.dataset.createdAt = String(task.createdAt ?? Date.now());
+    const clock = icon("fa-clock");
+    clock.className = "fa-regular fa-clock";
+    created.append(clock, ` ${relativeTime(task.createdAt ?? Date.now())}`);
+    timing.append(created);
+    if (task.dueDate) {
+        const due = document.createElement("span");
+        due.append(icon("fa-calendar"), ` ${formatDate(task.dueDate)}`);
+        timing.append(due);
+    }
+    card.append(timing);
+    const transitions = document.createElement("div");
+    transitions.className = "card-transitions";
+    if (task.status === "todo") {
+        transitions.append(transitionButton(task, "in-progress", "Start", "fa-play"), transitionButton(task, "completed", "Complete", "fa-check"));
+    }
+    else if (task.status === "in-progress") {
+        transitions.append(transitionButton(task, "todo", "To Do", "fa-rotate-left"), transitionButton(task, "completed", "Complete", "fa-check"));
+    }
+    else {
+        transitions.append(transitionButton(task, "todo", "To Do", "fa-rotate-left"), transitionButton(task, "in-progress", "Start", "fa-play"));
+    }
+    card.append(transitions);
+    card.addEventListener("dragstart", event => {
+        draggedId = task.id;
+        event.dataTransfer?.setData("text/plain", task.id);
+        if (event.dataTransfer)
+            event.dataTransfer.effectAllowed = "move";
+    });
+    card.addEventListener("dragend", () => {
+        draggedId = null;
+        document.querySelectorAll(".drag-over").forEach(column => column.classList.remove("drag-over"));
+    });
+    return card;
+}
+function renderBoard() {
+    for (const status of statuses) {
+        const list = element(`tasks-${status}`);
+        const column = list.closest(".column");
+        const matching = tasks.filter(task => task.status === status);
+        const counter = column?.querySelector(".task-count");
+        if (counter)
+            counter.textContent = `${matching.length} ${matching.length === 1 ? "task" : "tasks"}`;
+        list.replaceChildren();
+        if (matching.length) {
+            list.append(...matching.map(createCard));
+        }
+        else {
+            const empty = document.createElement("div");
+            empty.className = "empty-state";
+            const label = document.createElement("p");
+            label.textContent = "No tasks yet";
+            const hint = document.createElement("small");
+            hint.textContent = "Click + to add one";
+            empty.append(icon("fa-folder-open"), label, hint);
+            list.append(empty);
+        }
+    }
+}
+function updateCount() {
+    count.textContent = `${descriptionInput.value.length}/500`;
+}
+function openForm(status = "todo", id = null) {
+    editingId = id;
+    form.reset();
+    error.hidden = true;
+    const task = tasks.find(item => item.id === id);
+    if (task) {
+        titleInput.value = task.title;
+        priorityInput.value = task.priority;
+        dateInput.value = task.dueDate;
+        descriptionInput.value = task.description;
+    }
+    element("modal-title").textContent = task ? "Edit Task" : "Create New Task";
+    const submit = element("submit-btn");
+    submit.replaceChildren(icon(task ? "fa-check" : "fa-plus"), task ? " Save Changes" : " Add Task");
+    form.dataset.status = status;
+    updateCount();
+    modal.showModal();
+    titleInput.focus();
+}
+function openDelete(id) {
+    const task = tasks.find(item => item.id === id);
+    if (!task)
+        return;
+    deletingId = id;
+    element("delete-message").textContent = `Delete “${task.title}”? You can restore the most recently deleted task.`;
+    deleteModal.showModal();
+}
+element("add-task-btn").addEventListener("click", () => openForm());
+element("close-modal-btn").addEventListener("click", () => modal.close());
+element("cancel-btn").addEventListener("click", () => modal.close());
+descriptionInput.addEventListener("input", updateCount);
+form.addEventListener("submit", event => {
+    event.preventDefault();
+    const title = titleInput.value.trim();
+    if (!title) {
+        error.textContent = "Please enter a task title.";
+        error.hidden = false;
+        titleInput.focus();
+        return;
+    }
+    const details = {
+        title,
+        priority: priorityInput.value,
+        dueDate: dateInput.value,
+        description: descriptionInput.value.trim(),
+    };
+    const existing = tasks.find(task => task.id === editingId);
+    if (existing) {
+        Object.assign(existing, details);
+    }
+    else {
+        tasks.push({
+            id: `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`,
+            ...details,
+            number: Math.max(0, ...tasks.map(task => task.number ?? 0), lastDeleted?.number ?? 0) + 1,
+            createdAt: Date.now(),
+            status: (form.dataset.status ?? "todo"),
+        });
+    }
+    modal.close();
+    saveTasks(existing ? "Task updated." : "Task added.");
+    editingId = null;
+});
+element("cancel-delete").addEventListener("click", () => deleteModal.close());
+element("confirm-delete").addEventListener("click", () => {
+    if (deletingId) {
+        lastDeleted = tasks.find(task => task.id === deletingId) ?? null;
+        try {
+            localStorage.setItem(deletedKey, JSON.stringify(lastDeleted));
+        }
+        catch {
+            notify("Could not save the deleted task for restoration.");
+            return;
+        }
+        tasks = tasks.filter(task => task.id !== deletingId);
+        deletingId = null;
+        deleteModal.close();
+        updateRestoreButton();
+        saveTasks("Task deleted.");
+    }
+});
+restoreButton.addEventListener("click", () => {
+    if (!lastDeleted)
+        return;
+    if (!tasks.some(task => task.id === lastDeleted?.id))
+        tasks.push(lastDeleted);
+    lastDeleted = null;
+    try {
+        localStorage.removeItem(deletedKey);
+    }
+    catch {
+        notify("Could not update LocalStorage.");
+    }
+    updateRestoreButton();
+    saveTasks("Task restored.");
+});
+document.querySelectorAll(".column").forEach(column => {
+    column.addEventListener("dragover", event => {
+        if (!draggedId)
+            return;
+        event.preventDefault();
+        column.classList.add("drag-over");
+        if (event.dataTransfer)
+            event.dataTransfer.dropEffect = "move";
+    });
+    column.addEventListener("dragleave", event => {
+        if (!(event.relatedTarget instanceof Node) || !column.contains(event.relatedTarget)) {
+            column.classList.remove("drag-over");
+        }
+    });
+    column.addEventListener("drop", event => {
+        event.preventDefault();
+        column.classList.remove("drag-over");
+        if (draggedId && statuses.includes(column.dataset.status)) {
+            moveTask(draggedId, column.dataset.status);
+        }
+        draggedId = null;
+    });
+});
+updateRestoreButton();
+renderBoard();
+window.setInterval(() => {
+    document.querySelectorAll("[data-created-at]").forEach(node => {
+        if (node.lastChild)
+            node.lastChild.textContent = ` ${relativeTime(Number(node.dataset.createdAt))}`;
+    });
+}, 60000);
